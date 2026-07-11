@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import Foundation
 import SwiftUI
 
@@ -110,11 +111,9 @@ enum FileScanner {
 
         let childURLs: [URL]
         do {
-            childURLs = try FileManager.default.contentsOfDirectory(
-                at: url,
-                includingPropertiesForKeys: Array(keys),
-                options: []
-            )
+            childURLs = try FileManager.default
+                .contentsOfDirectory(atPath: url.path)
+                .map { url.appendingPathComponent($0) }
         } catch {
             return DiskNode(
                 id: url.path,
@@ -128,20 +127,7 @@ enum FileScanner {
         }
 
         let visibleChildURLs = childURLs.filter { $0.lastPathComponent != ".DS_Store" }
-        let descriptors = visibleChildURLs.map { childURL in
-            let childValues = try? childURL.resourceValues(forKeys: keys)
-            return ChildDescriptor(
-                name: childValues?.name ?? childURL.lastPathComponent,
-                url: childURL,
-                isDirectory: childValues?.isDirectory ?? false,
-                isSymbolicLink: childValues?.isSymbolicLink ?? false,
-                fallbackSize: Int64(childValues?.totalFileAllocatedSize
-                    ?? childValues?.fileAllocatedSize
-                    ?? childValues?.fileSize
-                    ?? 0),
-                metadataMissing: childValues == nil
-            )
-        }
+        let descriptors = visibleChildURLs.map(makeDescriptor)
 
         let initialMeasurements = Dictionary(uniqueKeysWithValues: descriptors.map { descriptor in
             (
@@ -176,6 +162,35 @@ enum FileScanner {
             url: url,
             descriptors: descriptors,
             measurements: sizeMap
+        )
+    }
+
+    private static func makeDescriptor(for childURL: URL) -> ChildDescriptor {
+        var info = stat()
+        let status = childURL.path.withCString { pointer in
+            Darwin.lstat(pointer, &info)
+        }
+        guard status == 0 else {
+            return ChildDescriptor(
+                name: childURL.lastPathComponent,
+                url: childURL,
+                isDirectory: false,
+                isSymbolicLink: false,
+                fallbackSize: 0,
+                metadataMissing: true
+            )
+        }
+
+        let kind = info.st_mode & S_IFMT
+        let blocks = max(Int64(info.st_blocks), 0)
+        let (bytes, overflow) = blocks.multipliedReportingOverflow(by: 512)
+        return ChildDescriptor(
+            name: childURL.lastPathComponent,
+            url: childURL,
+            isDirectory: kind == S_IFDIR,
+            isSymbolicLink: kind == S_IFLNK,
+            fallbackSize: overflow ? Int64.max : bytes,
+            metadataMissing: false
         )
     }
 
@@ -243,7 +258,7 @@ final class ScanViewModel: ObservableObject {
     private let cacheLifetime: TimeInterval = 300
 
     init() {
-        scanRoot(FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0])
+        scanRoot(URL(fileURLWithPath: "/Applications"))
     }
 
     deinit {
@@ -514,6 +529,7 @@ struct NodeDashboard: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 header
+                summaryPills
 
                 SpaceMapView(nodes: Array(children.prefix(40)), openNode: openNode)
                     .frame(minHeight: 310)
@@ -565,6 +581,30 @@ struct NodeDashboard: View {
         }
     }
 
+    private var summaryPills: some View {
+        HStack(spacing: 10) {
+            SummaryPill(
+                icon: "internaldrive",
+                title: "总占用",
+                value: formatBytes(node.size),
+                tint: .blue
+            )
+            SummaryPill(
+                icon: "folder.fill",
+                title: "文件夹",
+                value: "\(node.children.filter(\.isDirectory).count)",
+                tint: .indigo
+            )
+            SummaryPill(
+                icon: "doc.fill",
+                title: "文件",
+                value: "\(node.children.filter { !$0.isDirectory }.count)",
+                tint: .teal
+            )
+            Spacer()
+        }
+    }
+
     private var header: some View {
         HStack(alignment: .center, spacing: 14) {
             Button(action: goBack) {
@@ -602,6 +642,36 @@ struct NodeDashboard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+}
+
+private struct SummaryPill: View {
+    let icon: String
+    let title: String
+    let value: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .foregroundStyle(tint)
+            Text(title)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .fontWeight(.semibold)
+                .monospacedDigit()
+        }
+        .font(.callout)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background {
+            Capsule()
+                .fill(Color(nsColor: .controlBackgroundColor))
+        }
+        .overlay {
+            Capsule()
+                .stroke(.quaternary, lineWidth: 1)
         }
     }
 }

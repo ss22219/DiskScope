@@ -18,7 +18,7 @@
 
 ## 安装
 
-前往 [Releases](../../releases/latest) 下载 `DiskScope-0.1.0-universal.dmg`，打开后把 DiskScope 拖入“应用程序”。
+前往 [Releases](../../releases/latest) 下载 `DiskScope-0.1.1-universal.dmg`，打开后把 DiskScope 拖入“应用程序”。
 
 当前公开版本采用本地签名，尚未经过 Apple Developer ID 公证。如果系统拦截，请在访达中按住 Control 点击应用，选择“打开”。
 
